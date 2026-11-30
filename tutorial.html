@@ -43,6 +43,8 @@
         /* ── Header: lines.svg with title overlaid between the two rules ── */
         .tut-header {
             flex-shrink: 0;
+            /* Every page's title (SVG or text) is drawn this much larger than its set width */
+            --tut-title-scale: 1.1;
             position: relative;
             width: 100%;
         }
@@ -62,7 +64,7 @@
             position: absolute;
             left: 50%;
             top: 50%;
-            transform: translate(-50%, -50%);
+            transform: translate(-50%, -50%) scale(var(--tut-title-scale));
             width: 87.4%;
             height: auto;
             display: block;
@@ -73,7 +75,7 @@
         /* ── Content: text pinned to top, any illustration below ── */
         .tut-header,
         .tut-content {
-            transition: opacity 0.25s ease;
+            transition: opacity 0.7s ease;
         }
 
         .tut-content {
@@ -92,7 +94,7 @@
             width: 87.4%;
             height: auto;
             display: block;
-            transition: opacity 0.25s ease;
+            transition: opacity 0.7s ease;
         }
 
         .tut-text.fade-out {
@@ -237,11 +239,14 @@
         /* ── Page 3: tile flip animation ── */
         .flip-card {
             position: absolute;
-            perspective: 700px;
+            perspective: 1100px; /* far enough that a turning tile doesn't visibly keystone */
             /* Shows behind the turning face, so it tracks the page background (setTutBg) */
             background: var(--tut-bg, #f7e9d5);
             transition: background-color 0.6s ease;
             border-radius: 7.9%;
+            /* Covers the dark cell's anti-aliased rim, which otherwise shows as a thin
+               ring around the card while it turns */
+            box-shadow: 0 0 0 1px var(--tut-bg, #f7e9d5);
         }
 
         .flip-card-inner {
@@ -279,7 +284,9 @@
         }
 
         @keyframes tile-flip {
-            from { transform: rotateY(0deg); }
+            /* Set here so it overrides the ease-in-out every inline animation passes: starts
+               moving at once and turns through edge-on evenly, instead of idling then snapping */
+            from { transform: rotateY(0deg); animation-timing-function: cubic-bezier(0.33, 0.1, 0.67, 0.9); }
             to   { transform: rotateY(180deg); }
         }
 
@@ -293,7 +300,7 @@
         }
 
         @keyframes tile-flip-back {
-            from { transform: rotateY(180deg); }
+            from { transform: rotateY(180deg); animation-timing-function: cubic-bezier(0.33, 0.1, 0.67, 0.9); }
             to   { transform: rotateY(0deg); }
         }
 
@@ -374,7 +381,7 @@
             text-transform: lowercase;
             text-align: center;
             user-select: none;
-            transition: opacity 0.4s ease;
+            transition: opacity 0.7s ease;
         }
         /* Body text (walk tile description) matching the description SVGs: a DIN-style
            sans — Barlow is the closest web font — with 37.9-unit caps on the 915.73-unit
@@ -395,7 +402,7 @@
             position: absolute;
             left: 50%;
             top: 50%;
-            transform: translate(-50%, -50%);
+            transform: translate(-50%, -50%) scale(var(--tut-title-scale));
             /* Matches the title SVGs: Space Mono Bold caps, 42.22-unit cap height and
                ~36.6-unit advance on the 915.73-unit header → 6.53% of its width */
             font-family: 'Space Mono', monospace;
@@ -407,7 +414,7 @@
             color: #000;
             white-space: nowrap;
             user-select: none;
-            transition: opacity 0.4s ease;
+            transition: opacity 0.7s ease;
         }
         .tut-move-target {
             cursor: pointer;
@@ -514,8 +521,6 @@
                     { row: 0, col: 1 }, { row: 1, col: 2 }, { row: 2, col: 1 },
                     { row: 3, col: 0 }, { row: 4, col: 0 },
                 ],
-                powerTitle:         'tutorial/page6-title.svg',
-                powerTitleWidth:    '47.2%',
                 powerText:          'tutorial/page6-text.svg',
                 showcaseTitle:      'tutorial/page7-title.svg',
                 showcaseTitleWidth: '79.4%',
@@ -613,11 +618,9 @@
             // Only navigate while "click to continue" shows — stops a double click from
             // skipping a page mid-transition, before the next page has locked nav
             if (!document.getElementById('tut-tap-hint')?.classList.contains('visible')) return;
-            if (e.clientX < window.innerWidth * 0.25) {
-                if (currentStep > 0 && !steps[currentStep].noPrev) { setNavActive(false); navDir = -1; currentStep--; render(true); }
-            } else {
-                setNavActive(false); navDir = 1; currentStep++; render(true);
-            }
+            // Every click continues — a left-edge "back" zone sent clicks on the walk page
+            // back to page 3 when the player meant to go on to their next move
+            setNavActive(false); navDir = 1; currentStep++; render(true);
         });
 
         async function fetchSVG(url, prefix) {
@@ -635,11 +638,20 @@
         // player flips on page 2.
         // Page 3's flowers 2–5: the first flip starts this long after the board
         // appears (once page 2's text has faded out), then one more every gap (seconds)
-        const FLOWER_FLIP_START = 0.5;
-        const FLOWER_FLIP_GAP   = 0.6;
+        // ── Pacing ── every page plays title → text → animation, each one starting
+        // only once the one before has fully faded in (plus a short beat)
+        const FADE_MS             = 700;                 // title / text fade in or out
+        const FADE                = `opacity ${FADE_MS}ms ease`;
+        const BEAT_MS             = 200;                 // pause between the stages
+        const TEXT_AFTER_TITLE_MS = FADE_MS + BEAT_MS;   // title start → text start
+        const ANIM_AFTER_TEXT_MS  = FADE_MS + BEAT_MS;   // text start → animation start
+        const PAGE_OUT_MS         = FADE_MS + 100;       // old page fades out before the new one comes in
+        const SHOWCASE_HIDE_MS    = 1300;                // hideShowcase(true)'s length
 
-        // A description only starts fading in once its title has finished (titles fade over 0.4s)
-        const TEXT_AFTER_TITLE_MS = 400;
+        // Page 3's flowers 2–5: page 2's text fades out, page 3's title and text
+        // come in, then the first flip starts; one more every gap (seconds)
+        const FLOWER_FLIP_START = (PAGE_OUT_MS + TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS) / 1000;
+        const FLOWER_FLIP_GAP   = 0.6;
 
         const FLOWER_TILES = [
             { row: 1, col: 0 }, // flower 1
@@ -793,25 +805,27 @@
                 walkBgOn = true;
             }, 500);
 
-            // t=1.0s — walk tile title + text fade in
+            // t=1.0s (tile has landed) — walk tile title fades in, then its text
+            const titleMs = 1000;
             setTimeout(() => {
                 const [title, desc] = showWalkText(step);
                 title.style.opacity = desc.style.opacity = '0';
                 void title.offsetWidth;
                 title.style.opacity = '1';
                 setTimeout(() => { desc.style.opacity = '1'; }, TEXT_AFTER_TITLE_MS);
-            }, 1000);
+            }, titleMs);
 
-            // t=1.6s — the rest of the walk tiles flip over in order
+            // then, once the text is in, the rest of the walk tiles flip over in order
+            const flipsMs = titleMs + TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS;
             const others = step.walkTiles
                 .map(({ row, col }) => tileCell(row, col))
                 .filter(c => c && c !== cell);
-            others.forEach((c, i) => flipToTile(c, step.walkthrough, (1.6 + i * 0.5).toFixed(2)));
+            others.forEach((c, i) => flipToTile(c, step.walkthrough, (flipsMs / 1000 + i * 0.5).toFixed(2)));
 
             setTimeout(() => {
                 introPlaying = false;
                 setNavActive(true);
-            }, 1600 + Math.max(others.length - 1, 0) * 500 + 1000 + 150);
+            }, flipsMs + Math.max(others.length - 1, 0) * 500 + 1000 + 150);
         }
 
         const POWER_UPS = {
@@ -822,8 +836,11 @@
             grapple: { tile: 'tutorial/page6-grapple.svg', label: 'tutorial/page7-grapple.svg', svgW: 391.88, svgH: 96.5 },
         };
 
+        // Fades the current title out (if one shows), then the new one in.
+        // Returns when the new title starts fading in (ms).
         function fadeSwapTitle(src, width) {
-            titleEl.style.transition = 'opacity 0.4s ease';
+            const outMs = titleEl.hidden ? 0 : FADE_MS;
+            titleEl.style.transition = FADE;
             titleEl.style.opacity    = '0';
             setTimeout(() => {
                 titleEl.src         = src;
@@ -831,8 +848,9 @@
                 titleEl.hidden      = false;
                 void titleEl.offsetWidth;
                 titleEl.style.opacity = '1';
-                setTimeout(() => { titleEl.style.transition = ''; titleEl.style.opacity = ''; }, 400);
-            }, 400);
+                setTimeout(() => { titleEl.style.transition = ''; titleEl.style.opacity = ''; }, FADE_MS);
+            }, outMs);
+            return outMs;
         }
 
         // Power-up showcase: every non-power-up tile fades, power-ups slide to
@@ -911,8 +929,8 @@
                     c.style.opacity    = '';
                 });
             }, 400);
-            setTimeout(() => cells.forEach(reset), 1300);
-            return 1300;
+            setTimeout(() => cells.forEach(reset), SHOWCASE_HIDE_MS);
+            return SHOWCASE_HIDE_MS;
         }
 
         // Second move: the picked tile is always the out-of-order flower power-up;
@@ -935,9 +953,10 @@
             };
             flip(step._powers[0], 0);
 
-            // t=0.5s — "here to help" title + power-up text replace the prompt
+            // t=0.5s — "discover & use tools" title replaces the prompt, then the power-up text
+            const titleMs = 500 + (titleEl.hidden ? 0 : FADE_MS); // fadeSwapTitle fades any old title first
             setTimeout(() => {
-                fadeSwapTitle(step.powerTitle, step.powerTitleWidth); // new title fades in from 0.4s
+                fadeSwapTitle(step.showcaseTitle, step.showcaseTitleWidth);
                 setTimeout(() => {
                     const img = document.createElement('img');
                     img.className     = 'tut-text';
@@ -946,18 +965,18 @@
                     img.style.opacity = '0';
                     contentEl.insertBefore(img, contentEl.querySelector('.tut-illustration-wrap'));
                     void img.offsetWidth;
-                    img.style.transition = 'opacity 0.4s ease';
+                    img.style.transition = FADE;
                     img.style.opacity    = '1';
-                }, 400 + TEXT_AFTER_TITLE_MS);
+                }, (titleMs - 500) + TEXT_AFTER_TITLE_MS);
             }, 500);
 
-            // t=1.2s — the other power-ups flip in order
-            step._powers.slice(1).forEach((p, i) => flip(p, (1.2 + i * 0.5).toFixed(2)));
-            const lastFlipMs = 1200 + (step._powers.length - 2) * 500 + 1000;
+            // once the text is in, the other power-ups flip in order
+            const flipsMs = titleMs + TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS;
+            step._powers.slice(1).forEach((p, i) => flip(p, (flipsMs / 1000 + i * 0.5).toFixed(2)));
+            const lastFlipMs = flipsMs + (step._powers.length - 2) * 500 + 1000;
 
-            // then the showcase, with the "discover & use tools" title
+            // then the showcase, once the last power-up has landed
             setTimeout(() => {
-                fadeSwapTitle(step.showcaseTitle, step.showcaseTitleWidth);
                 const ms = showShowcase(true);
                 setTimeout(() => {
                     introPlaying = false;
@@ -1173,8 +1192,11 @@
         }
 
         // opts.deferText: leave the current title + text up; the caller swaps them in later
+        // opts.animDelayMs: hold the page's own animation (page 2's tiles) this long,
+        // so it starts after the title and text have come in
         async function applyStep(opts = {}) {
-            const step     = steps[currentStep];
+            const step        = steps[currentStep];
+            const animDelayMs = opts.animDelayMs || 0;
             const runIntro = currentStep === 0 && !step._played;
 
             // Lines SVG (header decoration)
@@ -1352,24 +1374,27 @@
                 setNavActive(false);
 
                 // t=0 — header (lines + title) fade in
-                headerEl.style.animation = 'tut-fade-in 0.4s ease both';
+                const textMs  = TEXT_AFTER_TITLE_MS;
+                const illusMs = textMs + ANIM_AFTER_TEXT_MS;
+                const petalMs = illusMs + FADE_MS + BEAT_MS;
+                headerEl.style.animation = `tut-fade-in ${FADE_MS}ms ease both`;
 
-                // t=0.5s — text fades in
+                // then the text, once the title is in
                 if (step.text) {
                     const img = document.createElement('img');
                     img.className       = 'tut-text';
                     img.src             = step.text;
                     img.alt             = 'Tutorial step 1';
-                    img.style.animation = 'tut-fade-in 0.4s ease 0.5s both';
+                    img.style.animation = `tut-fade-in ${FADE_MS}ms ease ${textMs}ms both`;
                     if (step.textWidth) img.style.width = step.textWidth;
                     contentEl.appendChild(img);
                 }
 
-                // t=1.0s — circle + center flower fade in
+                // then the circle + center flower, once the text is in
                 if (step.illustration) {
                     const wrap = document.createElement('div');
                     wrap.className       = 'tut-illustration-wrap';
-                    wrap.style.animation = 'tut-fade-in 0.4s ease 1.0s both';
+                    wrap.style.animation = `tut-fade-in ${FADE_MS}ms ease ${illusMs}ms both`;
 
                     const base = document.createElement('img');
                     base.className = 'tut-illustration';
@@ -1387,10 +1412,10 @@
 
                     contentEl.appendChild(wrap);
 
-                    // Fetched now so the petals start on time at t=1.5s
+                    // Fetched now so the petals start on time
                     const flowerReady = fetchSVG(step.flower).catch(() => null);
 
-                    // t=1.5s — flower petals inserted; they animate themselves
+                    // once the circle is in — flower petals inserted; they animate themselves
                     setTimeout(async () => {
                         const svgEl = await flowerReady;
                         if (svgEl) {
@@ -1398,12 +1423,12 @@
                             wrap.insertBefore(svgEl, wrap.querySelector('.tut-illustration-center'));
                         }
 
-                        // t≈4.45s — last petal (delay 2.45s + duration 0.5s = 2.95s after insert)
+                        // last petal lands 2.95s after insert (delay 2.45s + duration 0.5s)
                         setTimeout(() => {
                             introPlaying = false;
                             setNavActive(true);
                         }, svgEl ? 2950 : 0);
-                    }, 1500);
+                    }, petalMs);
                 }
 
             } else {
@@ -1460,7 +1485,7 @@
                         img.className            = `tut-tile-row ${i % 2 === 0 ? 'from-left' : 'from-right'}`;
                         img.src                  = step.tiles;
                         img.alt                  = '';
-                        img.style.animationDelay = `${(i * 0.65).toFixed(2)}s`;
+                        img.style.animationDelay = `${(animDelayMs / 1000 + i * 0.65).toFixed(2)}s`;
                         wrap.appendChild(img);
                     }
 
@@ -1474,9 +1499,9 @@
                             return gridSvg;
                         });
                         // No grid means no reveal tile to click — don't leave nav locked
-                        gridReady.catch(() => setTimeout(() => { introPlaying = false; setNavActive(true); }, 3600));
+                        gridReady.catch(() => setTimeout(() => { introPlaying = false; setNavActive(true); }, animDelayMs + 3600));
                         // last row finishes at 4×0.65 + 1.0 = 3.6s; grid fades in over 0.4s
-                        setTimeout(() => gridReady.then(g => { g.style.opacity = '1'; }), 3600);
+                        setTimeout(() => gridReady.then(g => { g.style.opacity = '1'; }), animDelayMs + 3600);
                         // t=4.4s — fade every gold border except row 2, col 1 (each border is a
                         // rounded rect plus the clipped inner-glow group just before it), and swap
                         // that tile for a flip card the player clicks to reveal flower 1
@@ -1582,7 +1607,7 @@
                                     render(true);
                                 }, 1150);
                             });
-                        }), 4400);
+                        }), animDelayMs + 4400);
                     }
 
                     outer.appendChild(wrap);
@@ -1615,19 +1640,19 @@
                 introPlaying = true;
                 setNavActive(false);
 
-                headerEl.style.transition = 'opacity 0.4s ease';
+                headerEl.style.transition = FADE;
                 headerEl.style.opacity    = '0';
                 const oldText = contentEl.querySelector('.tut-text');
-                if (oldText) { oldText.style.transition = 'opacity 0.4s ease'; oldText.style.opacity = '0'; }
+                if (oldText) { oldText.style.transition = FADE; oldText.style.opacity = '0'; }
 
                 const step = steps[currentStep];
                 // Board crossfade (hidden under the fade-out) + flower flips, which start
-                // at FLOWER_FLIP_START — after the 0.4s fade-out
+                // at FLOWER_FLIP_START — after the fade-out and page 3's title + text
                 await applyStep({ deferText: true });
                 const flipsStartMs = FLOWER_FLIP_START * 1000;
                 const lastFlipMs   = (FLOWER_FLIP_START + (step.flowers.length - 2) * FLOWER_FLIP_GAP + 1.0) * 1000;
 
-                // Page 3's title fades in with flower 2's flip; its text once the title is in
+                // Page 3's title fades in once page 2's is out; its text once the title is in
                 setTimeout(() => {
                     contentEl.querySelector('.tut-text')?.remove();
                     setStepTitle(step);
@@ -1635,16 +1660,16 @@
                     void headerEl.offsetWidth;
                     headerEl.style.opacity = '';
                     setTimeout(() => {
-                        if (newText) { newText.style.transition = 'opacity 0.4s ease'; newText.style.opacity = ''; }
+                        if (newText) { newText.style.transition = FADE; newText.style.opacity = ''; }
                     }, TEXT_AFTER_TITLE_MS);
-                }, flipsStartMs);
+                }, PAGE_OUT_MS);
 
                 // Nav unlocks once flower 5 has landed
                 setTimeout(() => {
                     headerEl.style.transition = '';
                     introPlaying = false;
                     setNavActive(true);
-                }, Math.max(lastFlipMs, flipsStartMs + TEXT_AFTER_TITLE_MS + 400) + 150);
+                }, lastFlipMs + 150);
                 return;
             }
 
@@ -1655,14 +1680,15 @@
                 introPlaying = true;
                 setNavActive(false);
 
-                titleEl.style.transition = 'opacity 0.4s ease';
+                titleEl.style.transition = FADE;
                 titleEl.style.opacity    = '0';
                 const fadeText = contentEl.querySelector('.tut-text');
                 if (fadeText) {
-                    fadeText.style.transition = 'opacity 0.4s ease';
+                    fadeText.style.transition = FADE;
                     fadeText.style.opacity    = '0';
                 }
 
+                // Flowers flip back once the title + text have faded out
                 const inners = FLOWER_TILES.slice(1)
                     .map(({ row, col }) => tileCell(row, col)?.querySelector('.flip-card-inner'))
                     .filter(Boolean);
@@ -1670,9 +1696,9 @@
                     inner.style.animation = 'none';
                     inner.style.transform = 'rotateY(180deg)';
                     void inner.offsetWidth;
-                    inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(i * 0.5).toFixed(2)}s both`;
+                    inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(PAGE_OUT_MS / 1000 + i * 0.5).toFixed(2)}s both`;
                 });
-                const lastFlipMs = inners.length > 0 ? (inners.length - 1) * 500 + 1000 : 0;
+                const lastFlipMs = PAGE_OUT_MS + (inners.length > 0 ? (inners.length - 1) * 500 + 1000 : 0);
 
                 setTimeout(async () => {
                     const step = steps[currentStep];
@@ -1693,12 +1719,14 @@
                 const powerStep = steps.find(s => s.secondMove);
                 step._moved     = false;
 
-                titleEl.style.transition = 'opacity 0.4s ease';
+                titleEl.style.transition = FADE;
                 titleEl.style.opacity    = '0';
                 const oldText = contentEl.querySelector('.tut-text');
-                if (oldText) { oldText.style.transition = 'opacity 0.4s ease'; oldText.style.opacity = '0'; }
+                if (oldText) { oldText.style.transition = FADE; oldText.style.opacity = '0'; }
 
-                const collapseMs = hideShowcase(true);
+                // The showcase collapses once the title + text have faded out
+                setTimeout(() => hideShowcase(true), PAGE_OUT_MS);
+                const collapseMs = PAGE_OUT_MS + SHOWCASE_HIDE_MS;
                 const picked     = powerStep._powers[0];
                 const cards      = powerStep._powers.slice(1)
                     .map(p => tileCell(p.row, p.col)?.querySelector('.flip-card[data-powerup]'))
@@ -1751,14 +1779,15 @@
                     .filter(c => c && c !== picked)
                     .map(c => c.querySelector('.flip-card[data-walkthrough]'))
                     .filter(Boolean);
+                // Walk tiles flip back once the title + text have faded out
                 cards.forEach((card, i) => {
                     const inner = card.querySelector('.flip-card-inner');
                     inner.style.animation = 'none';
                     inner.style.transform = 'rotateY(180deg)';
                     void inner.offsetWidth;
-                    inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(i * 0.5).toFixed(2)}s both`;
+                    inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(PAGE_OUT_MS / 1000 + i * 0.5).toFixed(2)}s both`;
                 });
-                const lastFlipMs = cards.length > 0 ? (cards.length - 1) * 500 + 1000 : 0;
+                const lastFlipMs = PAGE_OUT_MS + (cards.length > 0 ? (cards.length - 1) * 500 + 1000 : 0);
 
                 setTimeout(async () => {
                     cards.forEach(unflipCard);
@@ -1777,11 +1806,11 @@
                 setNavActive(false);
 
                 // Header (lines + title) and text all fade out together
-                headerEl.style.transition = 'opacity 0.4s ease';
+                headerEl.style.transition = FADE;
                 headerEl.style.opacity    = '0';
                 const fadeText = contentEl.querySelector('.tut-text');
                 if (fadeText) {
-                    fadeText.style.transition = 'opacity 0.4s ease';
+                    fadeText.style.transition = FADE;
                     fadeText.style.opacity    = '0';
                 }
 
@@ -1822,21 +1851,23 @@
                     const bgSettleMs = (lastFlipMs + 600) - waitMs;
                     setTimeout(() => {
                         // Fade in lines + title
-                        headerEl.style.transition = 'opacity 0.4s ease';
+                        headerEl.style.transition = FADE;
                         void headerEl.offsetWidth;
                         headerEl.style.opacity = '1';
                         setTimeout(() => {
                             headerEl.style.transition = '';
                             headerEl.style.opacity    = '';
-                        }, 400);
+                        }, FADE_MS);
 
-                        // Text fades in after header
+                        // Text fades in once the title is in
                         const newText = contentEl.querySelector('.tut-text');
                         if (newText) {
-                            setTimeout(() => { newText.style.opacity = ''; }, 500);
+                            newText.style.transition = FADE;
+                            setTimeout(() => { newText.style.opacity = ''; }, TEXT_AFTER_TITLE_MS);
                         }
 
-                        // Monster tiles flip after text appears
+                        // Monster tiles flip once the text is in
+                        const monsterStart = (TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS) / 1000;
                         const step = steps[currentStep];
                         if (step.monsterFlips && step.monster) {
                             const tileRows = contentEl.querySelectorAll('.tut-tile-row-html');
@@ -1864,7 +1895,7 @@
                                     const bi = document.createElement('img');
                                     bi.src = step.monster; bi.alt = '';
                                     back.appendChild(bi);
-                                    inner.style.animationDelay = `${(0.9 + i * 0.5).toFixed(2)}s`;
+                                    inner.style.animationDelay = `${(monsterStart + i * 0.5).toFixed(2)}s`;
                                     inner.appendChild(front);
                                     inner.appendChild(back);
                                     card.appendChild(inner);
@@ -1876,10 +1907,10 @@
                                     inner.style.animation = 'none';
                                     inner.style.transform  = 'rotateY(0deg)';
                                     void inner.offsetWidth;
-                                    inner.style.animation = `tile-flip 1.0s ease-in-out ${(0.9 + i * 0.5).toFixed(2)}s both`;
+                                    inner.style.animation = `tile-flip 1.0s ease-in-out ${(monsterStart + i * 0.5).toFixed(2)}s both`;
                                 }
                             });
-                            const lastMonsterMs = 900 + (step.monsterFlips.length - 1) * 500 + 1000 + 150;
+                            const lastMonsterMs = monsterStart * 1000 + (step.monsterFlips.length - 1) * 500 + 1000 + 150;
                             setTimeout(() => {
                                 // Collect the flip-card element for each monster tile
                                 const monsterCards = [...new Set(step.monsterFlips.map(({ row, col }) =>
@@ -1918,7 +1949,7 @@
                             setTimeout(() => {
                                 introPlaying = false;
                                 setNavActive(true);
-                            }, 800);
+                            }, TEXT_AFTER_TITLE_MS + FADE_MS);
                         }
                     }, bgSettleMs);
                 }, waitMs);
@@ -1934,19 +1965,20 @@
                 const tileRows = contentEl.querySelectorAll('.tut-tile-row-html');
 
                 // Fade out title and text
-                headerEl.style.transition = 'opacity 0.4s ease';
+                headerEl.style.transition = FADE;
                 headerEl.style.opacity    = '0';
                 const fadeText = contentEl.querySelector('.tut-text');
                 if (fadeText) {
-                    fadeText.style.transition = 'opacity 0.4s ease';
+                    fadeText.style.transition = FADE;
                     fadeText.style.opacity    = '0';
                 }
 
-                // Flip each monster tile back with same stagger as the original flip
-                const lastFlipMs = prevStep?.monsterFlips?.length > 0
-                    ? (prevStep.monsterFlips.length - 1) * 500 + 1000 : 0;
+                // Once they're out, flip each monster tile back with the same stagger as the original flip
+                const outSec     = PAGE_OUT_MS / 1000;
+                const lastFlipMs = PAGE_OUT_MS + (prevStep?.monsterFlips?.length > 0
+                    ? (prevStep.monsterFlips.length - 1) * 500 + 1000 : 0);
                 contentEl.querySelectorAll('.flip-card[data-death] .flip-card-inner').forEach(inner => {
-                    inner.style.animation = 'tile-flip-back 1.0s ease-in-out both';
+                    inner.style.animation = `tile-flip-back 1.0s ease-in-out ${outSec}s both`;
                 });
                 if (prevStep?.monsterFlips) {
                     prevStep.monsterFlips.forEach(({ row, col }, i) => {
@@ -1954,7 +1986,7 @@
                         const inner = cell?.querySelector('.flip-card-inner');
                         if (!inner) return;
                         void inner.offsetWidth;
-                        inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(i * 0.5).toFixed(2)}s both`;
+                        inner.style.animation = `tile-flip-back 1.0s ease-in-out ${(outSec + i * 0.5).toFixed(2)}s both`;
                     });
                 }
 
@@ -1988,27 +2020,25 @@
                 setTimeout(async () => {
                     headerEl.style.transition = '';
                     await applyStep();
-                    headerEl.style.transition = 'opacity 0.4s ease';
+                    headerEl.style.transition = FADE;
                     void headerEl.offsetWidth;
                     headerEl.style.opacity    = '1';
+                    setTimeout(() => { headerEl.style.transition = ''; headerEl.style.opacity = ''; }, FADE_MS);
+                    // Description fades in once the header (title) is fully in
+                    const newText = contentEl.querySelector('.tut-text, .tut-prompt.tut-body');
+                    if (newText) {
+                        newText.style.transition = FADE;
+                        setTimeout(() => { newText.style.opacity = ''; }, TEXT_AFTER_TITLE_MS);
+                    }
+                    // and the board reveal once the description is in
                     setTimeout(() => {
-                        headerEl.style.transition = '';
-                        headerEl.style.opacity    = '';
-                        // Description fades in once the header (title) is fully in
-                        const newText = contentEl.querySelector('.tut-text, .tut-prompt.tut-body');
-                        if (newText) {
-                            newText.style.transition = 'opacity 0.4s ease';
-                            setTimeout(() => { newText.style.opacity = ''; }, 150);
-                        }
                         if (steps[currentStep].finalReveal) {
                             finalReveal(steps[currentStep]);
                         } else {
-                            setTimeout(() => {
-                                introPlaying = false;
-                                setNavActive(true);
-                            }, 500);
+                            introPlaying = false;
+                            setNavActive(true);
                         }
-                    }, 400);
+                    }, TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS);
                 }, lastFlipMs + 750); // 150ms buffer after last flip + 600ms bg transition
                 return;
             }
@@ -2017,36 +2047,50 @@
                 // Tiles persist — fade only header + text (page 3 crossfades page 2's board
                 // itself). Going back resets the board in place, so fade it all out instead
                 const fadeAll = navDir === -1;
-                headerEl.style.transition = 'opacity 0.4s ease';
+                headerEl.style.transition = FADE;
                 headerEl.style.opacity    = '0';
-                if (fadeAll) contentEl.style.opacity = '0';
+                if (fadeAll) { contentEl.style.transition = FADE; contentEl.style.opacity = '0'; }
                 const fadeText = contentEl.querySelector('.tut-text');
-                if (fadeText) { fadeText.style.transition = 'opacity 0.4s ease'; fadeText.style.opacity = '0'; }
+                if (fadeText) { fadeText.style.transition = FADE; fadeText.style.opacity = '0'; }
                 setTimeout(async () => {
                     await applyStep();
                     headerEl.style.opacity = '';
                     if (fadeAll) contentEl.style.opacity = '';
-                    setTimeout(() => { headerEl.style.transition = ''; }, 400);
+                    setTimeout(() => { headerEl.style.transition = contentEl.style.transition = ''; }, FADE_MS);
                     // Description (text image or walk text) follows once the title is in
                     const newText = contentEl.querySelector('.tut-text, .tut-prompt.tut-body');
                     if (newText) {
                         newText.style.transition = 'none';
                         newText.style.opacity    = '0';
                         void newText.offsetWidth;
-                        newText.style.transition = 'opacity 0.4s ease';
+                        newText.style.transition = FADE;
                         setTimeout(() => { newText.style.opacity = ''; }, TEXT_AFTER_TITLE_MS);
                     }
-                    if (!introPlaying) setNavActive(true);
-                }, 400);
+                    setTimeout(() => { if (!introPlaying) setNavActive(true); },
+                        newText ? TEXT_AFTER_TITLE_MS + FADE_MS : FADE_MS);
+                }, PAGE_OUT_MS);
             } else {
-                // Standard transition: fade header and full content together
-                headerEl.style.opacity  = '0';
-                contentEl.style.opacity = '0';
+                // Standard transition: the old page fades out, then the new title
+                // fades in, then its text, then its animation (page 2's tiles)
+                headerEl.style.transition = contentEl.style.transition = FADE;
+                headerEl.style.opacity    = contentEl.style.opacity    = '0';
                 setTimeout(async () => {
-                    await applyStep();
-                    headerEl.style.opacity = '';
-                    setTimeout(() => { contentEl.style.opacity = ''; if (!introPlaying) setNavActive(true); }, 250);
-                }, 280);
+                    await applyStep({ animDelayMs: TEXT_AFTER_TITLE_MS + ANIM_AFTER_TEXT_MS });
+                    // Content shows at once — its text fades itself, and the tiles wait offscreen
+                    const newText = contentEl.querySelector('.tut-text');
+                    if (newText) { newText.style.transition = 'none'; newText.style.opacity = '0'; }
+                    contentEl.style.transition = 'none';
+                    contentEl.style.opacity    = '';
+                    headerEl.style.opacity     = '';
+                    setTimeout(() => {
+                        if (newText) { newText.style.transition = FADE; newText.style.opacity = ''; }
+                    }, TEXT_AFTER_TITLE_MS);
+                    setTimeout(() => {
+                        headerEl.style.transition = contentEl.style.transition = '';
+                        if (newText) newText.style.transition = '';
+                        if (!introPlaying) setNavActive(true);
+                    }, TEXT_AFTER_TITLE_MS + FADE_MS);
+                }, PAGE_OUT_MS);
             }
         }
 
